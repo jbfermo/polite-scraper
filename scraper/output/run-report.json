@@ -1,0 +1,15 @@
+{
+  "start_time": "2026-12-23T10:32:46Z",
+  "duration_seconds": 1.92,
+  "pages_fetched": 0,
+  "cache_hits": 63,
+  "valid_records": 60,
+  "invalid_records": 0,
+  "failed_pages": 1,
+  "failures": [
+    {
+      "url": "https://books.toscrape.com/catalogue/made-up-book_0/index.html",
+      "reason": "HTTP 404"
+    }
+  ]
+}
