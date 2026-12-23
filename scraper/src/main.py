@@ -1,3 +1,6 @@
+import json
+from datetime import datetime, timezone
+
 import time
 from pathlib import Path
 from urllib.parse import urljoin
@@ -16,17 +19,18 @@ def fetch(url, cache_name):
     if path.exists():
         data = path.read_bytes()
         print(f"CACHE HIT {cache_name} ({len(data)} bytes)")
-        return data.decode("utf-8")
+    else:
+        time.sleep(DELAY)  # only real requests wait
+        response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
+        if response.status_code != 200:
+            raise SystemExit(f"Fetch failed: HTTP {response.status_code} for {url}")
+        data = response.content
+        CACHE.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        print(f"FETCH {cache_name} ({len(data)} bytes)")
 
-    time.sleep(DELAY)  # only real requests wait
-    response = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
-    if response.status_code != 200:
-        raise SystemExit(f"Fetch failed: HTTP {response.status_code} for {url}")
-
-    CACHE.mkdir(exist_ok=True)
-    path.write_bytes(response.content)
-    print(f"FETCH {cache_name} ({len(response.content)} bytes)")
-    return response.content.decode("utf-8")
+    fetched = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    return data.decode("utf-8"), fetched.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def discover():
@@ -34,7 +38,8 @@ def discover():
     page_url, pages, discovered = START_URL, 0, 0
 
     while page_url and pages < MAX_PAGES:
-        soup = BeautifulSoup(fetch(page_url, f"catalogue-page-{pages + 1}.html"), "html.parser")
+        html, _ = fetch(page_url, f"catalogue-page-{pages + 1}.html")
+        soup = BeautifulSoup(html, "html.parser")
         pages += 1
 
         for link in soup.select("article.product_pod h3 a"):
@@ -48,4 +53,29 @@ def discover():
     return books
 
 
-discover()
+def text_of(node):
+    return " ".join(node.get_text().split()) if node else None
+
+
+def extract(url, source_page):
+    slug = url.split("/")[-2]
+    html, fetched_at = fetch(url, f"book-{slug}.html")
+    soup = BeautifulSoup(html, "html.parser")
+    main = soup.select_one("article.product_page div.product_main")
+    stars = main.select_one("p.star-rating")
+
+    return {
+        "title": text_of(main.select_one("h1")),
+        "product_url": url,
+        "price_text": text_of(main.select_one("p.price_color")),
+        "availability_text": text_of(main.select_one("p.availability")),
+        "rating_text": stars["class"][1] if stars else None,
+        "description": text_of(soup.select_one("#product_description + p")),
+        "source_page": source_page,
+        "fetched_at": fetched_at,
+    }
+
+
+records = [extract(url, source) for url, source in discover().items()]
+print(json.dumps(records[0], indent=2, ensure_ascii=False))
+print(f"detail_pages={len(records)}")
