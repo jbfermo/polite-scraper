@@ -8,11 +8,27 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+import re
+from pydantic import BaseModel, Field, ValidationError
+
 USER_AGENT = "FlyRankInternship-A9/1.0 (+https://github.com/jbfermo/polite-scraper.git)"
 START_URL = "https://books.toscrape.com/catalogue/page-1.html"
 CACHE = Path(__file__).resolve().parent.parent / "cache"
 MAX_PAGES = 3
 DELAY = 0.5
+
+OUTPUT = Path(__file__).resolve().parent.parent / "output"
+
+class Book(BaseModel):
+    title: str = Field(min_length=1)
+    product_url: str = Field(pattern=r"^https://")
+    price_text: str
+    price_gbp: float = Field(gt=0)
+    availability_text: str = Field(min_length=1)
+    rating_text: str = Field(pattern=r"^(One|Two|Three|Four|Five)$")
+    description: str | None = None
+    source_page: str = Field(pattern=r"^https://")
+    fetched_at: datetime
 
 def fetch(url, cache_name):
     path = CACHE / cache_name
@@ -75,7 +91,26 @@ def extract(url, source_page):
         "fetched_at": fetched_at,
     }
 
+def price_to_gbp(price_text):
+    match = re.fullmatch(r"£(\d+(?:\.\d{1,2})?)", price_text or "")
+    return float(match.group(1)) if match else None
 
-records = [extract(url, source) for url, source in discover().items()]
-print(json.dumps(records[0], indent=2, ensure_ascii=False))
-print(f"detail_pages={len(records)}")
+
+def write_json(name, data):
+    OUTPUT.mkdir(exist_ok=True)
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    (OUTPUT / name).write_text(text, encoding="utf-8")
+
+
+books, errors = {}, []
+for url, source in discover().items():
+    raw = extract(url, source)
+    try:
+        book = Book(**raw, price_gbp=price_to_gbp(raw["price_text"]))
+        books[url] = book.model_dump(mode="json")
+    except ValidationError as error:
+        errors.append({"record": raw, "reason": str(error)})
+
+write_json("books.json", list(books.values()))
+write_json("errors.json", errors)
+print(f"valid_records={len(books)} invalid_records={len(errors)}")
